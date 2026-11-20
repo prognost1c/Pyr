@@ -114,7 +114,10 @@ pub(super) async fn watch(
         loop {
             tokio::select! {
                 _ = closed.next() => bail!("desktop closed the shortcut session"),
-                _ = owner_changed.next() => bail!("desktop portal restarted or disconnected"),
+                _ = owner_changed.next() => {
+                    *registered = false;
+                    bail!("desktop portal restarted or disconnected");
+                },
                 event = events.next() => {
                     let event = event.context("desktop shortcut event stream ended")?;
                     let header = event.header();
