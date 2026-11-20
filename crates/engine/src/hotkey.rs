@@ -178,9 +178,7 @@ pub struct ComboWatcher {
 /// whose keys are all held, one of them just now, except one inside a longer one that's going
 /// off too, and a key you type with on its own while Pyr's own message box has the keys.
 pub fn going_off(combos: &[Vec<device_query::Keycode>], now: &[device_query::Keycode], new: &[device_query::Keycode], typing: bool) -> Vec<usize> {
-    let held: Vec<usize> = (0..combos.len())
-        .filter(|&i| !combos[i].is_empty() && combos[i].iter().all(|k| now.contains(k)) && combos[i].iter().any(|k| new.contains(k)))
-        .collect();
+    let held: Vec<usize> = (0..combos.len()).filter(|&i| !combos[i].is_empty() && combos[i].iter().all(|k| now.contains(k)) && combos[i].iter().any(|k| new.contains(k))).collect();
     held.iter()
         .copied()
         .filter(|&i| {
@@ -202,30 +200,7 @@ fn types_alone(keys: &[device_query::Keycode]) -> bool {
     !keys.iter().all(|k| {
         matches!(
             k,
-            F1 | F2
-                | F3
-                | F4
-                | F5
-                | F6
-                | F7
-                | F8
-                | F9
-                | F10
-                | F11
-                | F12
-                | F13
-                | F14
-                | F15
-                | F16
-                | F17
-                | F18
-                | F19
-                | F20
-                | Insert
-                | Home
-                | End
-                | PageUp
-                | PageDown
+            F1 | F2 | F3 | F4 | F5 | F6 | F7 | F8 | F9 | F10 | F11 | F12 | F13 | F14 | F15 | F16 | F17 | F18 | F19 | F20 | Insert | Home | End | PageUp | PageDown
         ) || k.to_string().starts_with("Numpad")
     })
 }
@@ -264,10 +239,7 @@ pub fn is_cancel(combo: &str) -> bool {
 /// Modifier keys: held with another key, they make a combination; alone they're never one.
 fn is_modifier(k: &device_query::Keycode) -> bool {
     use device_query::Keycode::*;
-    matches!(
-        k,
-        LControl | RControl | LShift | RShift | LAlt | RAlt | LMeta | RMeta | Command | RCommand | LOption | ROption
-    )
+    matches!(k, LControl | RControl | LShift | RShift | LAlt | RAlt | LMeta | RMeta | Command | RCommand | LOption | ROption)
 }
 
 /// "LControl+Key1" as keys (None if a name isn't a key).
@@ -297,12 +269,7 @@ pub fn combo_label(combo: &str) -> String {
 }
 
 impl ComboWatcher {
-    pub fn start(
-        combos: &[String],
-        fire: Arc<dyn Fn(usize) + Send + Sync>,
-        on_recorded: Arc<dyn Fn() + Send + Sync>,
-        typing: Arc<dyn Fn() -> bool + Send + Sync>,
-    ) -> ComboWatcher {
+    pub fn start(combos: &[String], fire: Arc<dyn Fn(usize) + Send + Sync>, on_recorded: Arc<dyn Fn() + Send + Sync>, typing: Arc<dyn Fn() -> bool + Send + Sync>) -> ComboWatcher {
         let stop = Arc::new(AtomicBool::new(false));
         let combos = Arc::new(Mutex::new(combos.iter().map(|c| parse_combo(c).unwrap_or_default()).collect::<Vec<_>>()));
         let recording = Arc::new(AtomicBool::new(false));
@@ -343,13 +310,7 @@ impl ComboWatcher {
                 }
             })
             .ok();
-        ComboWatcher {
-            stop,
-            combos,
-            recording,
-            recorded,
-            thread,
-        }
+        ComboWatcher { stop, combos, recording, recorded, thread }
     }
 
     pub fn set_combos(&self, combos: &[String]) {
@@ -417,16 +378,7 @@ mod tests {
         ] {
             assert_eq!(taken_by_apps(combo), Some(what), "{combo}");
         }
-        for free in [
-            "LControl+LShift+V",
-            "LControl+W",
-            "LControl+N",
-            "LControl+Tab",
-            "LShift+Insert",
-            "LControl+Escape",
-            "C",
-            "LAlt+C",
-        ] {
+        for free in ["LControl+LShift+V", "LControl+W", "LControl+N", "LControl+Tab", "LShift+Insert", "LControl+Escape", "C", "LAlt+C"] {
             assert_eq!(taken_by_apps(free), None, "{free}");
         }
         assert!(is_cancel("Escape") && is_cancel("LAlt+Escape") && !is_cancel("LControl+Escape") && !is_cancel("M"));
