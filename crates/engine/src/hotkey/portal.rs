@@ -89,6 +89,7 @@ pub(super) async fn watch(
         // reorder a fast press/release when the worker wakes up after both have arrived.
         let mut events = portal.receive_all_signals().await?;
         let mut closed = session.receive_closed().await?;
+        let mut owner_changed = portal.receive_owner_changed().await?;
         let shortcut = NewShortcut::new(SHORTCUT_ID, "Hold to talk in Pyr").preferred_trigger(preferred_trigger(&current.key));
         let response = tokio::time::timeout(Duration::from_secs(120), portal.bind_shortcuts(&session, &[shortcut], None))
             .await
@@ -113,6 +114,7 @@ pub(super) async fn watch(
         loop {
             tokio::select! {
                 _ = closed.next() => bail!("desktop closed the shortcut session"),
+                _ = owner_changed.next() => bail!("desktop portal restarted or disconnected"),
                 event = events.next() => {
                     let event = event.context("desktop shortcut event stream ended")?;
                     let pressed = match event.member().as_str() {
