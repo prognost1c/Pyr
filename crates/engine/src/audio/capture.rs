@@ -1154,6 +1154,26 @@ mod tests {
         assert!(open, "key held");
     }
 
+    #[test]
+    fn ptt_release_keeps_the_existing_trailing_audio_delay() {
+        let settings = Settings {
+            input_mode: InputMode::PushToTalk,
+            ptt_release_ms: 200,
+            noise_suppression: NoiseSuppression::Off,
+            echo_cancellation: false,
+            ..Settings::default()
+        };
+        let mut cap = CapturePipeline::new(&settings).unwrap();
+        let ctl = Controls::default();
+        let now = Instant::now();
+        assert!(!cap.gate(now, &ctl));
+        ctl.ptt_down.store(true, Ordering::Relaxed);
+        assert!(cap.gate(now, &ctl));
+        ctl.ptt_down.store(false, Ordering::Relaxed);
+        assert!(cap.gate(now + Duration::from_millis(199), &ctl));
+        assert!(!cap.gate(now + Duration::from_millis(200), &ctl));
+    }
+
     /// With headphones (nothing played comes back), echo cancellation stands aside, except
     /// with voice isolation, which keeps it on: 0.12.0 let it stand aside there too, and
     /// everyone on voice isolation echoed.
