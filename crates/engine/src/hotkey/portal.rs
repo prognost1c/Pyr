@@ -117,9 +117,10 @@ pub(super) async fn watch(
                 _ = owner_changed.next() => bail!("desktop portal restarted or disconnected"),
                 event = events.next() => {
                     let event = event.context("desktop shortcut event stream ended")?;
-                    let pressed = match event.member().as_str() {
-                        "Activated" => true,
-                        "Deactivated" => false,
+                    let header = event.header();
+                    let pressed = match header.member().map(|m| m.as_str()) {
+                        Some("Activated") => true,
+                        Some("Deactivated") => false,
                         _ => continue,
                     };
                     let (path, id, _timestamp, _options): (OwnedObjectPath, String, u64, std::collections::HashMap<String, OwnedValue>) = event.body().deserialize()?;
