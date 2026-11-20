@@ -99,6 +99,8 @@ wasapi = "0.25.0"
 nokhwa = { version = "0.10.11", features = ["input-avfoundation"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.11.1", default-features = false, features = ["tokio"] }
+futures-util = "0.3"
 # (screensaver: how long since the last key or mouse move, for idle.)
 x11rb = { version = "0.13", features = ["screensaver"] }
 nokhwa = { version = "0.10.11", features = ["input-v4l"] }

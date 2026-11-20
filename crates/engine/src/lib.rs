@@ -957,7 +957,7 @@ impl Engine {
             server::spawn(shared.clone(), e.clone());
         }
         let ptt = if opts.push_to_talk {
-            Some(hotkey::PttWatcher::start(ptt_key, ptt_down, opts.repaint.clone()))
+            Some(hotkey::PttWatcher::start(ptt_key, shared.state.read_recursive().settings.input_mode == config::InputMode::PushToTalk, ptt_down, opts.repaint.clone(), shared.rt.clone()))
         } else {
             None
         };
@@ -2108,6 +2108,17 @@ impl Engine {
 
     pub fn take_recorded_sound_key(&self) -> Option<String> {
         self._keys.as_ref()?.take_recorded()
+    }
+
+    /// The desktop may ask for consent when binding a global shortcut.
+    pub fn setup_ptt_desktop(&self, key: &str) {
+        if let Some(p) = &self._ptt {
+            p.setup_desktop(key);
+        }
+    }
+
+    pub fn ptt_desktop_status(&self) -> String {
+        self._ptt.as_ref().map(|p| p.status()).unwrap_or_else(|| "Push-to-talk watcher unavailable".into())
     }
 
     /// Whether soundboard keys and the mute shortcut work here (they need the keyboard's
@@ -3912,6 +3923,7 @@ impl Engine {
             || old.ptt_release_ms != settings.ptt_release_ms;
         if let Some(p) = self._ptt.as_ref() {
             p.set_key(&settings.ptt_key);
+            p.set_enabled(settings.input_mode == config::InputMode::PushToTalk);
         }
         if old.sound_keys != settings.sound_keys || old.mute_key != settings.mute_key {
             if let Some(k) = &self._keys {

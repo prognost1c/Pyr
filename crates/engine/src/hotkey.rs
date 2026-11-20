@@ -1,6 +1,6 @@
 //! Global push-to-talk: polls the key/mouse state without grabbing the key, so the key
 //! still works in your game or other apps (Discord-style). Works on Windows, macOS
-//! (needs Accessibility permission) and X11. Wayland needs the GlobalShortcuts portal (roadmap).
+//! (needs Accessibility permission) and X11. Wayland uses the GlobalShortcuts portal.
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -9,16 +9,39 @@ use std::time::Duration;
 
 use parking_lot::Mutex;
 
+#[cfg(target_os = "linux")]
+mod portal;
+
+#[derive(Clone)]
+struct PttConfig {
+    key: String,
+    enabled: bool,
+    revision: u64,
+}
+
 pub struct PttWatcher {
     stop: Arc<AtomicBool>,
-    pub key: Arc<Mutex<String>>,
+    config: Arc<Mutex<PttConfig>>,
+    status: Arc<Mutex<String>>,
     thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Share the transition path between polling and the portal. Repeated activation events
+/// must not open the mic twice; losing the backend must always release it.
+fn set_down(down: &AtomicBool, pressed: bool, on_change: &dyn Fn()) {
+    if down.swap(pressed, Ordering::Relaxed) != pressed {
+        on_change();
+    }
+}
+
+pub fn wayland_session() -> bool {
+    cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|s| !s.is_empty())
 }
 
 /// Key names offered in settings (device_query names).
 pub const KEY_CHOICES: &[&str] = &[
-    "Grave", "CapsLock", "LControl", "RControl", "LAlt", "RAlt", "LShift", "RShift", "Space", "Tab", "V", "B", "T", "F13",
-    "F14", "F15", "F8", "F9", "F10", "Mouse4", "Mouse5",
+    "Grave", "CapsLock", "LControl", "RControl", "LAlt", "RAlt", "LShift", "RShift", "Space", "Tab", "V", "B", "T", "F13", "F14", "F15", "F8", "F9", "F10",
+    "Mouse4", "Mouse5",
 ];
 
 pub fn key_label(name: &str) -> String {
@@ -37,45 +60,81 @@ pub fn key_label(name: &str) -> String {
 }
 
 impl PttWatcher {
-    /// Start polling. `down` follows the key state; returns None if no input backend
-    /// is available (e.g. no X display).
-    pub fn start(key: String, down: Arc<AtomicBool>, on_change: Arc<dyn Fn() + Send + Sync>) -> PttWatcher {
+    pub fn start(key: String, enabled: bool, down: Arc<AtomicBool>, on_change: Arc<dyn Fn() + Send + Sync>, rt: tokio::runtime::Handle) -> PttWatcher {
         let stop = Arc::new(AtomicBool::new(false));
-        let key = Arc::new(Mutex::new(key));
-        let (st, k) = (stop.clone(), key.clone());
+        let config = Arc::new(Mutex::new(PttConfig { key, enabled, revision: 0 }));
+        let status = Arc::new(Mutex::new(String::new()));
+        let (st, cfg, report) = (stop.clone(), config.clone(), status.clone());
         let thread = std::thread::Builder::new()
             .name("pyr-ptt".into())
             .spawn(move || {
-                use device_query::{DeviceQuery, DeviceState, Keycode};
-                let Some(state) = DeviceState::checked_new() else {
-                    tracing::warn!("push-to-talk unavailable: can't read keyboard state");
-                    return;
-                };
-                let mut was = false;
+                #[cfg(target_os = "linux")]
+                let mut registered = false;
+                #[cfg(not(target_os = "linux"))]
+                let _ = rt;
                 while !st.load(Ordering::Relaxed) {
-                    let name = k.lock().clone();
-                    let pressed = match name.as_str() {
-                        "Mouse4" => state.get_mouse().button_pressed.get(4).copied().unwrap_or(false),
-                        "Mouse5" => state.get_mouse().button_pressed.get(5).copied().unwrap_or(false),
-                        other => match Keycode::from_str(other) {
-                            Ok(code) => state.get_keys().contains(&code),
-                            Err(_) => false,
-                        },
-                    };
-                    if pressed != was {
-                        was = pressed;
-                        down.store(pressed, Ordering::Relaxed);
-                        on_change();
+                    let current = cfg.lock().clone();
+                    #[cfg(target_os = "linux")]
+                    if wayland_session() && current.enabled {
+                        let result = rt.block_on(portal::watch(&current, &cfg, &st, &down, &*on_change, &report, &mut registered));
+                        set_down(&down, false, &*on_change);
+                        match result {
+                            Ok(()) => continue, // A setting changed, or the watcher stopped.
+                            Err(e) => {
+                                tracing::warn!("Wayland push-to-talk portal failed; falling back to device_query: {e:#}");
+                                *report.lock() = format!(
+                                    "Desktop shortcut unavailable: {e:#}. Keyboard polling fallback; it may not work on Wayland. Click setup to retry."
+                                );
+                                on_change();
+                            }
+                        }
                     }
-                    std::thread::sleep(Duration::from_millis(8));
+                    // Keep today's backend on X11, Windows and macOS, and as a portal fallback.
+                    use device_query::{DeviceQuery, DeviceState, Keycode};
+                    let state = DeviceState::checked_new();
+                    if state.is_none() {
+                        tracing::warn!("push-to-talk polling unavailable: can't read keyboard state");
+                    }
+                    while !st.load(Ordering::Relaxed) && cfg.lock().revision == current.revision {
+                        let pressed = state.as_ref().is_some_and(|state| match current.key.as_str() {
+                            "Mouse4" => state.get_mouse().button_pressed.get(4).copied().unwrap_or(false),
+                            "Mouse5" => state.get_mouse().button_pressed.get(5).copied().unwrap_or(false),
+                            other => Keycode::from_str(other).is_ok_and(|code| state.get_keys().contains(&code)),
+                        });
+                        set_down(&down, pressed, &*on_change);
+                        std::thread::sleep(Duration::from_millis(8));
+                    }
+                    set_down(&down, false, &*on_change);
                 }
             })
             .ok();
-        PttWatcher { stop, key, thread }
+        PttWatcher { stop, config, status, thread }
     }
 
     pub fn set_key(&self, key: &str) {
-        *self.key.lock() = key.to_string();
+        let mut cfg = self.config.lock();
+        if cfg.key != key {
+            cfg.key = key.to_string();
+            cfg.revision += 1;
+        }
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        let mut cfg = self.config.lock();
+        if cfg.enabled != enabled {
+            cfg.enabled = enabled;
+            cfg.revision += 1;
+        }
+    }
+
+    pub fn setup_desktop(&self, key: &str) {
+        let mut cfg = self.config.lock();
+        cfg.key = key.to_string();
+        cfg.revision += 1;
+    }
+
+    pub fn status(&self) -> String {
+        self.status.lock().clone()
     }
 }
 
@@ -107,7 +166,9 @@ pub struct ComboWatcher {
 /// whose keys are all held, one of them just now, except one inside a longer one that's going
 /// off too, and a key you type with on its own while Pyr's own message box has the keys.
 pub fn going_off(combos: &[Vec<device_query::Keycode>], now: &[device_query::Keycode], new: &[device_query::Keycode], typing: bool) -> Vec<usize> {
-    let held: Vec<usize> = (0..combos.len()).filter(|&i| !combos[i].is_empty() && combos[i].iter().all(|k| now.contains(k)) && combos[i].iter().any(|k| new.contains(k))).collect();
+    let held: Vec<usize> = (0..combos.len())
+        .filter(|&i| !combos[i].is_empty() && combos[i].iter().all(|k| now.contains(k)) && combos[i].iter().any(|k| new.contains(k)))
+        .collect();
     held.iter()
         .copied()
         .filter(|&i| {
@@ -129,7 +190,30 @@ fn types_alone(keys: &[device_query::Keycode]) -> bool {
     !keys.iter().all(|k| {
         matches!(
             k,
-            F1 | F2 | F3 | F4 | F5 | F6 | F7 | F8 | F9 | F10 | F11 | F12 | F13 | F14 | F15 | F16 | F17 | F18 | F19 | F20 | Insert | Home | End | PageUp | PageDown
+            F1 | F2
+                | F3
+                | F4
+                | F5
+                | F6
+                | F7
+                | F8
+                | F9
+                | F10
+                | F11
+                | F12
+                | F13
+                | F14
+                | F15
+                | F16
+                | F17
+                | F18
+                | F19
+                | F20
+                | Insert
+                | Home
+                | End
+                | PageUp
+                | PageDown
         ) || k.to_string().starts_with("Numpad")
     })
 }
@@ -168,7 +252,10 @@ pub fn is_cancel(combo: &str) -> bool {
 /// Modifier keys: held with another key, they make a combination; alone they're never one.
 fn is_modifier(k: &device_query::Keycode) -> bool {
     use device_query::Keycode::*;
-    matches!(k, LControl | RControl | LShift | RShift | LAlt | RAlt | LMeta | RMeta | Command | RCommand | LOption | ROption)
+    matches!(
+        k,
+        LControl | RControl | LShift | RShift | LAlt | RAlt | LMeta | RMeta | Command | RCommand | LOption | ROption
+    )
 }
 
 /// "LControl+Key1" as keys (None if a name isn't a key).
@@ -198,7 +285,12 @@ pub fn combo_label(combo: &str) -> String {
 }
 
 impl ComboWatcher {
-    pub fn start(combos: &[String], fire: Arc<dyn Fn(usize) + Send + Sync>, on_recorded: Arc<dyn Fn() + Send + Sync>, typing: Arc<dyn Fn() -> bool + Send + Sync>) -> ComboWatcher {
+    pub fn start(
+        combos: &[String],
+        fire: Arc<dyn Fn(usize) + Send + Sync>,
+        on_recorded: Arc<dyn Fn() + Send + Sync>,
+        typing: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> ComboWatcher {
         let stop = Arc::new(AtomicBool::new(false));
         let combos = Arc::new(Mutex::new(combos.iter().map(|c| parse_combo(c).unwrap_or_default()).collect::<Vec<_>>()));
         let recording = Arc::new(AtomicBool::new(false));
@@ -239,7 +331,13 @@ impl ComboWatcher {
                 }
             })
             .ok();
-        ComboWatcher { stop, combos, recording, recorded, thread }
+        ComboWatcher {
+            stop,
+            combos,
+            recording,
+            recorded,
+            thread,
+        }
     }
 
     pub fn set_combos(&self, combos: &[String]) {
@@ -307,7 +405,16 @@ mod tests {
         ] {
             assert_eq!(taken_by_apps(combo), Some(what), "{combo}");
         }
-        for free in ["LControl+LShift+V", "LControl+W", "LControl+N", "LControl+Tab", "LShift+Insert", "LControl+Escape", "C", "LAlt+C"] {
+        for free in [
+            "LControl+LShift+V",
+            "LControl+W",
+            "LControl+N",
+            "LControl+Tab",
+            "LShift+Insert",
+            "LControl+Escape",
+            "C",
+            "LAlt+C",
+        ] {
             assert_eq!(taken_by_apps(free), None, "{free}");
         }
         assert!(is_cancel("Escape") && is_cancel("LAlt+Escape") && !is_cancel("LControl+Escape") && !is_cancel("M"));

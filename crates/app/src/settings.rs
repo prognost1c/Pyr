@@ -1123,7 +1123,15 @@ impl PyrApp {
                         ui.selectable_value(&mut draft.ptt_key, k.to_string(), hotkey::key_label(k));
                     }
                 });
-                fine(ui, "Works while other apps are focused, and doesn't block the key in your game.");
+                if hotkey::wayland_session() {
+                    if ui.button("Set up push-to-talk with your desktop").clicked() {
+                        self.engine.setup_ptt_desktop(&draft.ptt_key);
+                    }
+                    fine(ui, &self.engine.ptt_desktop_status());
+                    fine(ui, "Your desktop may ask you to confirm the key. On Hyprland, bind gg.pyr.Pyr:push-to-talk in your compositor settings; the key selected above is only a suggestion.");
+                } else {
+                    fine(ui, "Works while other apps are focused, and doesn't block the key in your game.");
+                }
                 heading(ui, "Release delay");
                 if let Slid::Done(v) = slide(ui, "ptt-delay", draft.ptt_release_ms as f32, 0.0..=1000.0, 10.0, None, |v| format!("{v:.0} ms")) {
                     draft.ptt_release_ms = v as u32;
