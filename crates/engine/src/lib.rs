@@ -800,10 +800,11 @@ pub struct PropNews {
 
 pub struct Engine {
     pub shared: Arc<Shared>,
-    _rt: Option<tokio::runtime::Runtime>,
     _ptt: Option<hotkey::PttWatcher>,
     /// Keys that play soundboard sounds.
     _keys: Option<hotkey::ComboWatcher>,
+    // Watchers close their portal sessions before their runtime goes away.
+    _rt: Option<tokio::runtime::Runtime>,
 }
 
 impl Engine {

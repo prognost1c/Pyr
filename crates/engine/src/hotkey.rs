@@ -69,7 +69,19 @@ impl PttWatcher {
             .name("pyr-ptt".into())
             .spawn(move || {
                 #[cfg(target_os = "linux")]
-                let mut registered = false;
+                let mut registered = if wayland_session() {
+                    // Register before a file chooser or another portal associates this shared
+                    // connection with an anonymous host app. This never opens a key dialog.
+                    match rt.block_on(portal::register()) {
+                        Ok(()) => true,
+                        Err(e) => {
+                            tracing::warn!("Wayland push-to-talk registration unavailable: {e:#}");
+                            false
+                        }
+                    }
+                } else {
+                    false
+                };
                 #[cfg(not(target_os = "linux"))]
                 let _ = rt;
                 while !st.load(Ordering::Relaxed) {

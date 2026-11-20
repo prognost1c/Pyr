@@ -50,6 +50,13 @@ async fn changed(current: &PttConfig, config: &Mutex<PttConfig>, stop: &AtomicBo
     }
 }
 
+pub(super) async fn register() -> anyhow::Result<()> {
+    tokio::time::timeout(Duration::from_secs(5), ashpd::register_host_app(APP_ID.parse()?))
+        .await
+        .context("desktop registry did not answer within 5 seconds")?
+        .context("register Pyr with the desktop portal (install installer/linux/gg.pyr.Pyr.desktop in ~/.local/share/applications and restart Pyr)")
+}
+
 pub(super) async fn watch(
     current: &PttConfig,
     config: &Mutex<PttConfig>,
@@ -64,9 +71,7 @@ pub(super) async fn watch(
     // Register only once on ashpd's shared connection. The registry rejects re-registration.
     let connect = async {
         if !*registered {
-            ashpd::register_host_app(APP_ID.parse()?)
-                .await
-                .context("register Pyr with the desktop portal")?;
+            register().await?;
             *registered = true;
         }
         let portal = GlobalShortcuts::new().await?;

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Pyr (Wayland push-to-talk)
+GenericName=Voice and Video Chat
+Comment=Voice, webcams, screen sharing and text channels for your group
+Exec=pyr %u
+Icon=pyr
+Terminal=false
+Categories=Network;Chat;InstantMessaging;
+Keywords=voice;video;chat;call;screen share;webcam;
+StartupWMClass=pyr
+StartupNotify=true
